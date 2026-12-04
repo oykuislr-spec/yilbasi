@@ -38,6 +38,11 @@ input:focus,textarea:focus{border-color:var(--gold);background:rgba(255,255,255,
 .chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,217,138,.14);border:1px solid rgba(255,217,138,.45);color:#ffeeba;padding:6px 8px 6px 12px;border-radius:999px;font-size:15px;animation:pop .35s cubic-bezier(.2,1.6,.4,1)}
 .chip button{all:unset;cursor:pointer;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16);font-size:12px;line-height:1}
 .chip button:hover{background:rgba(240,97,122,.8)}
+.chip.pair{background:rgba(255,143,166,.16);border-color:rgba(255,143,166,.55);color:#ffd3dc}
+.pairrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pairrow select{font:inherit;color:var(--ink);background:rgba(255,255,255,.09);border:1px solid var(--line);border-radius:12px;padding:9px 10px;min-width:0;flex:1 1 90px;outline:none}
+.pairrow select option{color:#1b1f3a}
+.pairrow .heart{color:#ff8fa6}
 @keyframes pop{from{transform:scale(.5);opacity:0}to{transform:scale(1);opacity:1}}
 .link{all:unset;cursor:pointer;color:var(--gold);font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .lbl{display:block;margin:14px 0 6px;font-size:13px;color:var(--mut)}
@@ -144,6 +149,11 @@ input:focus,textarea:focus{border-color:var(--gold);background:rgba(255,255,255,
   </form>
   <div id="chips" class="chips"></div>
   <button id="demo" class="link" type="button">Örnek isimleri doldur</button>
+  <div id="pairBox" style="display:none">
+    <label class="lbl">💑 Çiftler: birbirine hediye almasın (isteğe bağlı)</label>
+    <div class="pairrow"><select id="pA" aria-label="Birinci kişi"></select><span class="heart">❤</span><select id="pB" aria-label="İkinci kişi"></select><button id="pAdd" class="btn gold sm" type="button">Çift ekle</button></div>
+    <div id="pairs" class="chips"></div>
+  </div>
   <label class="lbl" for="noteIn">Not (isteğe bağlı, sonuçla birlikte görünür)</label>
   <input id="noteIn" maxlength="90" placeholder="Örn: Bütçe 300 TL, 25 Aralık'ta buluşuyoruz">
   <button id="go" class="btn big" type="button" disabled>🎲 Çekilişi Yap</button>
@@ -211,25 +221,40 @@ function tween(dur, fn, ease = easeOutCubic) {
 
 /* ================= DURUM ================= */
 // mode: setup | drawing | results | reveal
-const S = { names: [], note: '', mode: 'setup', assign: null, busy: false, reveal: null };
+const S = { names: [], pairs: [], note: '', mode: 'setup', assign: null, busy: false, reveal: null };
 
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ names: S.names, note: S.note, assign: S.assign ? [...S.assign] : null })); } catch (e) {} }
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ names: S.names, pairs: S.pairs, note: S.note, assign: S.assign ? [...S.assign] : null })); } catch (e) {} }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!d || !Array.isArray(d.names)) return;
     S.names = d.names.filter(x => typeof x === 'string').slice(0, MAXN);
     S.note = typeof d.note === 'string' ? d.note : '';
+    S.pairs = Array.isArray(d.pairs) ? d.pairs.filter(p => Array.isArray(p) && p.length === 2 && S.names.includes(p[0]) && S.names.includes(p[1]) && p[0] !== p[1]) : [];
     if (Array.isArray(d.assign) && S.names.length >= MINN) {
       const m = new Map(d.assign.filter(p => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'string'));
       if (S.names.every(n => m.has(n) && S.names.includes(m.get(n)) && m.get(n) !== n)) { S.assign = m; S.mode = 'results'; }
     }
   } catch (e) {}
 }
-function derange(arr) {
-  const n = arr.length; let p;
-  do { p = arr.slice(); for (let i = n - 1; i > 0; i--) { const j = rnd(i + 1); [p[i], p[j]] = [p[j], p[i]]; } } while (p.some((v, i) => v === arr[i]));
-  return p;
+// Kimse kendine çıkmaz; çiftler (pairs) birbirine çıkmaz. Mümkün değilse null döner.
+function derange(arr, pairs) {
+  const n = arr.length, bad = new Set(); (pairs || []).forEach(([a, b]) => { bad.add(a + '\u0001' + b); bad.add(b + '\u0001' + a); });
+  const okAt = (p) => p.every((v, i) => v !== arr[i] && !bad.has(arr[i] + '\u0001' + v));
+  for (let t = 0; t < 4000; t++) {
+    const p = arr.slice(); for (let i = n - 1; i > 0; i--) { const j = rnd(i + 1); [p[i], p[j]] = [p[j], p[i]]; }
+    if (okAt(p)) return p;
+  }
+  // rastgele denemeler tutmadıysa: geri izlemeli tam arama (rastgele sırayla)
+  const order = arr.map((_, i) => i), used = new Array(n).fill(false), res = new Array(n);
+  const rec = k => {
+    if (k === n) return true;
+    const cand = arr.map((_, j) => j).filter(j => !used[j] && arr[j] !== arr[k] && !bad.has(arr[k] + '\u0001' + arr[j]));
+    for (let i = cand.length - 1; i > 0; i--) { const j = rnd(i + 1); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+    for (const j of cand) { used[j] = true; res[k] = arr[j]; if (rec(k + 1)) return true; used[j] = false; }
+    return false;
+  };
+  return rec(0) ? res : null;
 }
 
 /* ---- kişiye özel link ---- */
@@ -1422,11 +1447,24 @@ function renderChips() {
   S.names.forEach(n => {
     const el = document.createElement('span'); el.className = 'chip'; el.append(document.createTextNode(n));
     const x = document.createElement('button'); x.type = 'button'; x.setAttribute('aria-label', n + ' ismini sil'); x.textContent = '✕';
-    x.onclick = () => { S.names = S.names.filter(m => m !== n); onNamesChanged(); }; el.append(x); c.append(el);
+    x.onclick = () => { S.names = S.names.filter(m => m !== n); S.pairs = S.pairs.filter(p => !p.includes(n)); onNamesChanged(); }; el.append(x); c.append(el);
   });
+  renderPairs();
   $('#demo').style.display = S.names.length ? 'none' : '';
   const go = $('#go'), hint = $('#hint'); go.disabled = S.names.length < MINN;
   if (!hint.classList.contains('err')) hint.textContent = S.names.length < MINN ? `Çekiliş için en az ${MINN} kişi gerekli (şu an ${S.names.length})` : `${S.names.length} kişi hazır, süsler ağaca asıldı ✨`;
+}
+function renderPairs() {
+  const box = $('#pairBox'); box.style.display = S.names.length >= 2 ? '' : 'none';
+  const A = $('#pA'), B = $('#pB'), va = A.value, vb = B.value;
+  [A, B].forEach(sel => { sel.innerHTML = ''; S.names.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.append(o); }); });
+  A.value = S.names.includes(va) ? va : (S.names[0] || ''); B.value = S.names.includes(vb) && vb !== A.value ? vb : (S.names.find(n => n !== A.value) || '');
+  const c = $('#pairs'); c.innerHTML = '';
+  S.pairs.forEach(([a, b]) => {
+    const el = document.createElement('span'); el.className = 'chip pair'; el.append(document.createTextNode(a + ' ❤ ' + b));
+    const x = document.createElement('button'); x.type = 'button'; x.setAttribute('aria-label', a + ' ve ' + b + ' çiftini sil'); x.textContent = '✕';
+    x.onclick = () => { S.pairs = S.pairs.filter(p => !(p[0] === a && p[1] === b)); save(); renderPairs(); }; el.append(x); c.append(el);
+  });
 }
 function renderResults() {
   const list = $('#rlist'); list.innerHTML = '';
@@ -1462,7 +1500,8 @@ function addName(raw) {
 }
 
 async function doDraw() {
-  const names = S.names.slice(), p = derange(names);
+  const names = S.names.slice(), p = derange(names, S.pairs);
+  if (!p) { const h = $('#hint'); h.classList.add('err'); h.textContent = 'Bu çiftlerle çekiliş mümkün değil. Çiftleri azalt ya da kişi ekle.'; return; }
   S.assign = new Map(names.map((n, i) => [n, p[i]])); save();
   S.busy = true; setMode('drawing');
   if (G.ok) {
@@ -1506,6 +1545,12 @@ async function revealBauble(b) {
 
 /* ---- olaylar ---- */
 $('#addForm').addEventListener('submit', e => { e.preventDefault(); const i = $('#nameIn'); addName(i.value); i.value = ''; i.focus(); });
+$('#pAdd').onclick = () => {
+  const a = $('#pA').value, b = $('#pB').value, h = $('#hint');
+  if (!a || !b || a === b) { h.classList.add('err'); h.textContent = 'İki farklı kişi seç'; return; }
+  if (S.pairs.some(p => p.includes(a) && p.includes(b))) { h.classList.add('err'); h.textContent = 'Bu çift zaten ekli'; return; }
+  S.pairs.push([a, b]); h.classList.remove('err'); save(); renderPairs(); renderChips();
+};
 $('#demo').onclick = () => { ['Ali', 'Ayşe', 'Mehmet', 'Zeynep', 'Can', 'Elif'].forEach(n => { if (!S.names.includes(n)) S.names.push(n); }); onNamesChanged(); };
 $('#noteIn').addEventListener('input', e => { S.note = e.target.value.trim(); save(); });
 $('#go').onclick = () => { if (S.names.length >= MINN && !S.busy) doDraw(); };
@@ -1517,7 +1562,7 @@ $('#edit').onclick = async () => {
 };
 $('#redo').onclick = async () => {
   if (S.busy) return;
-  if (!(await ask('<div class="emoji">🔁</div><h2>Yeniden çekilsin mi?</h2><p>Eski linkler çalışmaz, herkese yeni link göndermen gerekir.</p>', 'Yeniden çek', 'Vazgeç'))) return;
+  if (!(await ask('<div class="emoji">🔁</div><h2>Yeniden çekilsin mi?</h2><p>Yeni bir çekiliş yapılır. Eski linkler eski sonucu göstermeye devam eder, bu yüzden herkese yeni link göndermen ve eskileri kullanmamalarını söylemen gerekir.</p>', 'Yeniden çek', 'Vazgeç'))) return;
   doDraw();
 };
 $('#goTree').onclick = async () => { if (!canMove() || !G.ok) return; if (P.riding) await leaveTrain(); const a = Math.atan2(P.z, P.x); P.goal = { x: Math.cos(a) * 4.3, z: Math.sin(a) * 4.3 }; };
